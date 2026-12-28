@@ -1,0 +1,12 @@
+{
+  "name": "automix",
+  "productName": "automix",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Auto DJ with live decks: see every stem, grab any control",
+  "main": "app/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node app/test_engine.js"
+  }
+}

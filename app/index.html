@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' blob: mediastream:">
+<title>automix</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>automix</h1>
+  <button id="folder" class="quiet" title="Choose another music folder"></button>
+  <div class="group">
+    <button id="auto" class="main">Start Auto DJ</button>
+    <button id="mixnow" title="Start the change into the next song at the next bar (Enter)">Mix now</button>
+    <button id="pause" aria-pressed="false" title="Pause everything (Space)">Pause</button>
+  </div>
+  <div class="tempo" title="Shared tempo of all synced decks"><output id="bpm">120.0</output><span>BPM</span></div>
+  <div id="bar" class="bar" role="img" aria-label="Beat in the bar"><i></i><i></i><i></i><i></i></div>
+  <canvas id="spectrum" role="img" aria-label="Live spectrum of the mix"></canvas>
+  <div id="master" class="masterbox"></div>
+  <div class="group end">
+    <button id="rec" aria-pressed="false" title="Record what you play to an MP3 in Music/Mixes">Record</button>
+    <button id="export" title="Render the planned set to an MP3 in Music/Mixes, at automix's best quality">Export set</button>
+    <button id="screen" title="Open visuals for a TV or projector">Party screen</button>
+    <button id="learn" title="Short lessons on the real controls">Learn</button>
+    <button id="help" class="quiet" title="Keyboard shortcuts (?)">Keys</button>
+  </div>
+</header>
+
+<section class="set" aria-label="The planned set">
+  <div class="setbar">
+    <select id="saved" aria-label="Saved sets"></select>
+    <div class="row"><button id="undo" title="Undo your last change to the set (Ctrl+Z)">Undo</button><button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button><button id="save" title="Save this order and your edits under a name">Save</button></div>
+    <span id="summary"></span>
+  </div>
+  <div class="strip-scroll"><div id="set"></div></div>
+</section>
+<section id="inspect" class="inspect" hidden aria-label="Edit this song's place in the set"></section>
+
+<section class="waves" aria-label="Decks A and B, one lane per stem">
+  <div id="lanes" class="lanes"></div>
+  <canvas id="wave"></canvas>
+</section>
+
+<main>
+  <section class="deck" id="deck0" aria-label="Deck A"></section>
+  <section class="mixer" id="mixer" aria-label="Mixer"></section>
+  <section class="deck" id="deck1" aria-label="Deck B"></section>
+  <section class="library" aria-label="Songs">
+    <div class="libhead"><h2>Songs</h2><input id="find" type="search" placeholder="Find a song" aria-label="Find a song"><span id="counts"></span><button id="addsongs" title="Add songs from YouTube Music">Add songs</button></div>
+    <div class="scroll"><table><thead><tr id="heads"></tr></thead><tbody id="songs"></tbody></table></div>
+  </section>
+  <section class="beats" id="beats" aria-label="Drums and effects"></section>
+</main>
+
+<dialog id="yt" aria-labelledby="ythead">
+  <h2 id="ythead">Add from YouTube Music</h2>
+  <form id="ytform"><input id="ytq" type="search" autocomplete="off" placeholder="Paste a link, or type a song name" aria-label="YouTube Music link or song name"><button id="ytgo" class="main">Find</button></form>
+  <p id="ytsum" role="status"></p>
+  <div class="found"><table><tbody id="ytlist"></tbody></table></div>
+  <form method="dialog"><button id="ytall" type="button" class="main" hidden></button><button>Close</button></form>
+</dialog>
+<dialog id="keys">
+  <h2>Keyboard</h2>
+  <table>
+    <thead><tr><th></th><th>Deck A</th><th>Deck B</th></tr></thead>
+    <tbody>
+      <tr><td>Play / stop</td><td><kbd>Q</kbd></td><td><kbd>P</kbd></td></tr>
+      <tr><td>Cue</td><td><kbd>W</kbd></td><td><kbd>O</kbd></td></tr>
+      <tr><td>Loop 4 beats</td><td><kbd>E</kbd></td><td><kbd>I</kbd></td></tr>
+      <tr><td>Back / forward 4 beats</td><td><kbd>A</kbd> <kbd>S</kbd></td><td><kbd>K</kbd> <kbd>L</kbd></td></tr>
+      <tr><td>Jump to cues 1 to 4</td><td><kbd>1</kbd> to <kbd>4</kbd></td><td><kbd>7</kbd> to <kbd>0</kbd></td></tr>
+      <tr><td>Mute vocals, melody, bass, drums</td><td><kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd></td><td><kbd>N</kbd> <kbd>M</kbd> <kbd>,</kbd> <kbd>.</kbd></td></tr>
+      <tr><td>Crossfader left / centre / right</td><td colspan="2"><kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd></td></tr>
+      <tr><td>Pause everything</td><td colspan="2"><kbd>Space</kbd></td></tr>
+      <tr><td>Mix into the next song now</td><td colspan="2"><kbd>Enter</kbd></td></tr>
+    </tbody>
+  </table>
+  <p>Knobs: drag up or down, hold Shift for fine moves, double-click to reset. Drag a waveform to scratch, scroll over it to zoom. Shift-click a cue to move it to where the song is now.</p>
+  <form method="dialog"><button class="main">Close</button></form>
+</dialog>
+<dialog id="naming">
+  <form method="dialog" id="nameform">
+    <h2>Save this set</h2>
+    <p><label for="setname">Name</label> <input id="setname" type="search" maxlength="40" autocomplete="off" required></p>
+    <div class="row"><button class="main" value="save">Save set</button><button value="" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="lessons"><h2>Learn automix</h2><p>Each lesson uses the real decks and takes about a minute. You do the moves, and it notices.</p><div id="lessonlist"></div><form method="dialog"><button>Close</button></form></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/ui.js" type="module"></script>
+</body>
+</html>
