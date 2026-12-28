@@ -22,7 +22,13 @@ as an Electron app. That replaces the "a UI" and "live mixing" non-goals below. 
 - Auto DJ plays the same plan as the export by moving the on-screen controls; a control the owner grabs stays theirs until
   that deck's next song.
 - Live tempo changes use a simpler method than the export's Rubber Band, so an exported mix sounds slightly cleaner.
-- Not built **(my call)**: MIDI controllers, more than two decks.
+- Second round, after "add more functionalities, then a tutorial" **(the selection is my call)**: one-button changes between the
+  decks, bar snap, a 16-step drum machine with dhol sounds, hold effects (brake, reverse, gate, flanger), singer / no singer /
+  drums only, undo and saved sets, a party screen for a TV (`app/show.js`), and seven lessons on the real controls (`app/tour.js`).
+- A one-button change is a two-step plan run by the same code as Auto DJ, so both sound alike. If the tempos are more than 10%
+  apart, Blend and Mashup become a build-up.
+- Undo, saved sets and lesson progress live in the window's own storage, not in the song folder.
+- Not built **(my call)**: MIDI controllers (none is connected), more than two decks.
 
 **Added later the same day: songs from YouTube Music.** The owner asked to add songs from YouTube Music inside the app, which
 replaces the "streaming-service input" non-goal below. "Add songs" takes a song, album or playlist link, or a song name.
