@@ -9,6 +9,8 @@ listened after each step and preferred the newer mix both times. Items marked **
   to line up where two songs overlap.
 - Bars are trusted when 60% of downbeats agree (not half). Real songs score 67-100%.
 - Within one zone, a key clash can also trigger a build-up, at most once every four changes.
+- Parts of a song where the beat tracker heard more than 5% extra beats are never used, and drum loops are passed around
+  so one loop isn't reused all night. Both came from the first 30-song set.
 - The drum layer uses loops from the owner's songs only; synthesised drums appear only in build-ups.
 - Stems are cached for the whole song (about 45 MB), not just the used part. Trim this before a 100-song party.
 - torch runs on the CPU because of disk space: about 2.5 minutes of analysis per new song, once.
@@ -37,6 +39,30 @@ replaces the "streaming-service input" non-goal below. "Add songs" takes a song,
   audio or splitting it into stems. Open music sites (Openverse, Audius) had none of the three playlist titles tried on them.
 - Downloading breaks YouTube's terms. The owner was told so before choosing a downloader.
 - Not built **(my call)**: signing in. Private playlists have to be set to Unlisted first.
+
+**Added later the same day: song requests from phones.** The owner asked for this for real parties. Guests scan a QR code (in the
+app and on the party screen), pick from the folder's songs, and the DJ answers "Play soon" or "No" above the song list.
+- `guests.py` is a second web server on the Wi-Fi address, off until the DJ opens it. It can only list titles and take wishes;
+  `server.py`, which drives the app, still listens on this computer only.
+- It finds the real Wi-Fi or cable address, because the default route can point at a VPN that phones can't reach.
+- A promised song goes behind the ones promised before it, and Auto DJ mixes it in like any other. Three waiting songs per phone,
+  told apart by Wi-Fi address **(my call)**. Stopping requests clears the list.
+- The QR code comes from the `qrencode` program. Without it, the address is shown as text.
+- Not built **(my call)**: asking for songs that aren't in the folder, since a new song needs a download and minutes of analysis.
+
+**Added later the same day: old-school visuals.** The owner asked for party-screen visuals in the style of Windows XP software,
+and for the app itself to keep its look (an XP look for the whole app was tried and turned down).
+- `app/show.css` and `app/show.js`: 23 visuals over a taskbar, all drawn here with no borrowed artwork. They replace the rangoli.
+  Fourteen need WebGL2 and are left out without it; one picked with ← or → stays until the next song, otherwise they change every
+  45 seconds and with each song.
+- Asked to make them "more hangover type", several show a long night in Vegas. Double vision, glow, smeared lights and swaying
+  were tried and turned down ("don't give hazy effects", "don't make it waving"). So: sharp edges, a steady picture, no blur,
+  glow, ghosts or trails, and nothing that sways, bends or ripples.
+- **2026-12-29, lyrics:** a button on the party screen's taskbar (or L) swaps the visuals for full-screen lyrics of the song whose
+  singer is heard, the line being sung big in the middle. They are the timed lyrics `hooks.py` already saved; a song without them
+  says so. Hindi and Punjabi lines also appear in English letters (`roman.py`), worked out by rules, so a few words look odd.
+- None may flash more than three times a second on a quarter of any patch a third of the screen wide and high (WCAG 2.3.1)
+  **(my call)**: guests look at this for hours. `node app/test_show.mjs` checks it after a change.
 
 ## What and why
 
@@ -114,6 +140,26 @@ where the right answer is known.
 Not settled: what exactly they start on. "Where the singing starts", "where it gets louder" and similar cues did no
 better than "20 s in" on 20 songs (a fitted formula scored 25% on songs it had not seen). Timing was only good to a few
 beats, so whether they start on 8-bar lines was not measured. Fades under drums alone may be missed.
+
+## Hooks and build-ups (2026-12-29)
+
+Harsh heard famous lines missed or cut in the 29-song mix. Two causes: songs were left just before their hook or came in
+halfway through it, and singers changed exactly on the bar line, which clipped a first word 8 times and a last line 9
+times in 29 songs.
+
+- `hooks.py` finds the famous part from timed lyrics (lrclib: title line and most repeated lines) and YouTube's
+  most-replayed curve. The result is kept in `hook.json` beside the stems. Without either, the choice is by sound alone.
+- lrclib has several versions of most lyrics, and some are timed for another cut or lack a chorus. Taking the nearest length
+  put Kala Chashma, Proper Patola, Chammak Challo and Kar Gayi Chull seconds off, so the version whose lines are shown
+  while somebody sings wins (`fitting`).
+- Afghan Jalebi plays without its title line: the beat can't be followed from 0:28 to 1:05, where it is sung.
+- A slot gains for holding the famous part and loses for starting or ending inside it. Singers now change in the quietest
+  moment near the bar line (`sing_in`, `sing_out`), while the bass still changes on it.
+- Eleven more DJ sets were downloaded. Our slot was compared with the part a DJ played in the 32 songs that matched well
+  enough: 72% shared (68% before), start 9 s and end 7 s off in the middle case. Tuned: `FAMOUS` 5, `START` 12.
+- `builds.py` has six build-ups (chant, rocket, tihai, fake, brake, roll) that take turns, all 32 beats long. Blends take
+  turns between swap, sweep and throw. Which ones stay is Harsh's choice after hearing `buildup_demo.mp3`.
+- The app does not play these styles yet: it uses the old build-up and the plain blend.
 
 ## Rules the program follows
 

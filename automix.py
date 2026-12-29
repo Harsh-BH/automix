@@ -36,7 +36,9 @@ import soundfile as sf
 from scipy.ndimage import maximum_filter1d
 from scipy.signal import butter, savgol_filter, sosfilt, sosfiltfilt
 
-SR = 44100
+import hooks
+from sounds import SR, impact_sound, kick_sound, noise, place, snare_sound, sweep  # noqa: F401 (server.py uses them too)
+
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".wav", ".ogg", ".opus", ".aac"}
 CACHE = Path.home() / ".cache" / "automix"
 # measured from 5 Bollywood DJ sets lined up with the original songs (55 songs, 44 changes; see the design doc)
@@ -44,11 +46,15 @@ STRETCH = (0.95, 1.10)  # they speed songs up by as much as 10% but hardly ever 
 JUMP = 0.08  # biggest tempo change between two songs that can be glided through; theirs is almost never bigger
 SLOT = (50, 105)  # seconds of a song before its transition out (a mashup or build-up adds 8 bars)
 SLOT_TARGET = 70
-START, START_BY = 20, 80  # seconds into a song where it takes over: usually, and at the latest (39 of 39)
+START, START_BY = 12, 80  # seconds into a song where it takes over: usually (tuned on the parts DJs played of 32 songs), and at the latest
 LEAD, TAIL = 16, 16  # beats a blend fades in before the bass swap, and out after it
 PHRASE = 32  # beats; dance music changes every 8 bars
+FAMOUS, CLEAN = 5, 2  # what a slot gains by holding the song's famous part, and loses by cutting a line in two
+PICKUP = 4  # beats a line may start before its song takes over, or run on after it hands over
 PRE = 0.01  # seconds kept before every beat when cutting, so the kick's attack survives
 STEMS = ("vocals", "drums", "bass")
+# ways to blend: swap the basses, turn the filter knobs too, or throw the last word into an echo
+BLENDS = ("swap", "sweep", "throw")
 TARGET_RMS_DB = -15.0
 VOC_HOP = 0.05  # seconds per vocal-loudness frame in the cache
 BASS_LP = butter(4, 150, "low", fs=SR, output="sos")
@@ -179,6 +185,18 @@ def chroma_frames(mono, hop=SR // 10, n=8192):
 
 
 def analyze(path, models):
+    meta = listen(path, models)
+    return {**meta, "famous": hooks.famous(path.stem, meta["duration"], cache_dir(path) / "hook.json", singing(meta["voc_env"]))}
+
+
+def singing(voc_env):
+    """A function that says if anyone sings in the moment after a lyric line is shown."""
+    v = np.array(voc_env)
+    loud = 0.3 * np.percentile(v, 95)
+    return lambda at: v[int((at + 0.3) / VOC_HOP): int((at + 1.8) / VOC_HOP)].sum() > loud * int(1.5 / VOC_HOP)
+
+
+def listen(path, models):
     d = cache_dir(path)
     meta_f, files = d / "analysis.json", [d / f"{k}.flac" for k in STEMS]
     meta = json.loads(meta_f.read_text()) if meta_f.exists() else {}
@@ -211,7 +229,7 @@ def analyze(path, models):
         "voc_env": envelope(voc), "rms_env": envelope(x), "drum_env": envelope(drums),
         "chroma": chroma_frames(tonal).round(2).tolist(),
     }
-    meta_f.write_text(json.dumps(meta))
+    hooks.save(meta_f, meta)
     return meta
 
 
@@ -278,12 +296,34 @@ def zscore(x):
     return (x - x.mean()) / (x.std() + 1e-9)
 
 
+def fame(meta, beats, hook):
+    """How famous each beat is, 0-1: people sing along to the title line and the lines that keep coming back, and replay
+    those parts on YouTube. Songs nobody has written about go by `hook`, their sound."""
+    known, n = meta.get("famous", {}), len(beats) - 1
+    rank = lambda x: np.argsort(np.argsort(x)) / max(len(x) - 1, 1)
+    sound = rank(np.r_[hook, np.full(n - len(hook), hook.min())])
+    heat, late = sound, 0.15  # lyrics are shown just before they are sung: by -0.1 to 0.45 s in 33 songs
+    if known.get("heat"):
+        at, v = np.array(known["heat"]).T
+        heat = np.interp(beats[:-1], at, v)
+        heat = rank(np.where(beats[:-1] < 12, np.minimum(heat, np.median(heat)), heat))  # everyone hears the first seconds
+    sung = np.zeros(n)
+    for a, b, w in hooks.weigh(meta.get("title", ""), known.get("lines") or []):
+        i, j = np.searchsorted(beats, [a + late, b + late])
+        sung[i: j] = w
+    if not sung.any():
+        return 0.7 * heat + 0.3 * sound
+    return 0.7 * sung / sung.max() + 0.3 * heat
+
+
 def prepare(meta):
     """Derive the mixing grid and per-beat features from the cached raw analysis."""
     shift = meta["kick_offset"]
     beats, near = regularize(np.array(meta["beats_raw"]) + shift, np.array(meta["downbeats_raw"]) + shift)
     if len(beats) < 4 * PHRASE:
         return None
+    # beats the tracker heard that fit nowhere on the grid: where these pile up it was guessing
+    stray = [r for r in np.array(meta["beats_raw"]) + shift if np.abs(beats - r).min() > 0.05]
     # bring every song into 75-150 BPM: people dance to a 180 BPM bhangra track at 90
     bpm = 60 / np.median(np.diff(beats))
     if bpm > 150:
@@ -321,7 +361,8 @@ def prepare(meta):
                             - (c[i] - c[lo]) / np.maximum(i - lo, 1)[:, None], axis=1)
     mid_word = np.minimum(np.minimum(np.roll(voc, 1), voc) / (voc.mean() + 1e-4), 2) * (voc.mean() > 0.01)
     return {**meta, "beats": beats, "phase": phase, "trust": trust, "voc": voc, "rms": rms, "drum": drum,
-            "hook": hook, "edge": zscore(change) - mid_word, "bpm": float(60 / np.median(np.diff(beats)))}
+            "stray": np.histogram(stray, beats)[0] > 0,
+            "hook": hook, "fame": fame(meta, beats, hook), "edge": zscore(change) - mid_word, "bpm": float(60 / np.median(np.diff(beats)))}
 
 
 # ---------- planning ----------
@@ -380,6 +421,22 @@ def steady(beats, k, n):
     return len(iv) == n and bool(np.all(np.abs(iv / np.median(iv) - 1) < 0.25))
 
 
+def breath(t, k, lo, hi):
+    """Where a singer can come in or stop near beat k without a word being cut: the quietest moment from lo to hi beats
+    away, the nearer the better. Returns (beats from k, how loud the singing still is there; 1 is their usual level)."""
+    if "singing" not in t:  # worked out once: find_slot() asks for every bar
+        v = np.array(t["voc_env"])
+        t["singing"] = np.cumsum(np.r_[0, v]), v[v > 0.15 * np.percentile(v, 95)].mean() if v.mean() >= 0.01 else 0
+    (sung, usual), at = t["singing"], np.arange(lo, hi + 0.01, 0.125)
+    if not usual:
+        return 0.0, 0.0
+    i = (np.interp(k + at, np.arange(len(t["beats"])), t["beats"]) / VOC_HOP).astype(int)
+    a, b = np.clip([i - 1, i + 2], 0, len(sung) - 1)
+    level = (sung[b] - sung[a]) / np.maximum(b - a, 1) * (i < len(sung) - 1) / usual
+    j = np.argmin(np.maximum(level, 0.2) + 0.06 * np.abs(at))
+    return float(at[j]), float(level[j])
+
+
 def shift_key(key, semitones):
     return f"{(int(key[:-1]) - 1 + 7 * semitones) % 12 + 1}{key[-1]}"
 
@@ -395,7 +452,7 @@ def pick_slot(t, bpm, land, sung_lead_in=False):
 def find_slot(t, bpm, land, sung_lead_in):
     """The part of the song to play: (first beat, last beat, score), on bar lines, ending where a section ends.
     land: the song has to arrive at full strength. sung_lead_in: it needs vocals in the 8 bars before (for a mashup)."""
-    beats, phase, hook, edge, voc = t["beats"], t["phase"], t["hook"], t["edge"], t["voc"]
+    beats, phase, hook, edge, voc, stray = (t[k] for k in ("beats", "phase", "hook", "edge", "voc", "stray"))
     n, best = len(beats) - 1, None
     bars = [k for k in range(n) if k % 4 == phase[k]] if bpm else range(0, n, 4)
     secs = 60 / (bpm or t["bpm"])
@@ -406,6 +463,14 @@ def find_slot(t, bpm, land, sung_lead_in):
     bar = lambda x: np.convolve(x, np.ones(4) / 4, "valid") / np.percentile(t["rms"], 70)
     whole, backing = bar(t["rms"]), bar(np.sqrt(np.maximum(t["rms"] ** 2 - voc ** 2, 0)))
     pause = lambda x, a, b: 20 * np.log10(x[a: b - 3].min() + 1e-4)
+    known = np.concatenate([[0], np.cumsum(t["fame"])])
+    part = lambda a, b: (known[b] - known[a]) / (b - a)  # how famous beats a to b are
+    peak = (known[PHRASE:] - known[:-PHRASE]) / PHRASE
+    top = peak.max() + 1e-9
+    peak = peak / top
+    torn = lambda k, lo, hi: max(breath(t, k, lo, hi)[1] - 0.25, 0)  # singing that has to be cut there
+    # nor while it plays or is about to come
+    leaving = {e: CLEAN * torn(e, -0.5, PICKUP) + FAMOUS * part(e - 2, min(e + 16, n)) / top for e in bars if e + 8 <= n}
     for starts in (early, bars):
         for s in starts:
             lead = max(s - (PHRASE if sung_lead_in else LEAD), 0)
@@ -414,17 +479,21 @@ def find_slot(t, bpm, land, sung_lead_in):
                 continue
             # ponytail: DJs start ~20 s in; cues like "where the singing starts" found their exact spot no better than that
             weak = min(pause(whole, s, s + 16) + 4, 0)  # theirs come in at full level
-            begin = 0.5 * edge[s] - abs(np.log((beats[s] + 1) / START)) + weak / (2 if land else 3) \
+            begin = 0.5 * edge[s] - abs(np.log((beats[s] + 1) / START)) + weak / (1 if land else 1.5) \
                 + 0.5 * (voc[s: s + 16].mean() - voc[max(s - 16, 0): s + 1].mean()) / (voc.mean() + 1e-4)
+            heard = s - PHRASE if sung_lead_in else s  # the beat its singer comes in
+            # not halfway through the famous part
+            begin -= CLEAN * torn(heard, -min(PICKUP, heard), 0.25) + FAMOUS * part(max(heard - 12, 0), heard + 1) / top
             for e in bars:
                 size = e - s
                 if not SLOT[0] <= size * secs <= SLOT[1] or e + 8 > n or not even(e - PHRASE, e + TAIL):
                     continue
-                if not steady(beats, lead, min(e + TAIL, n) - lead):
+                if not steady(beats, lead, min(e + TAIL, n) - lead) or stray[lead: e + TAIL].mean() > 0.05:
                     continue
                 inner = [hook[min(k, len(hook) - 1)] for k in range(s, e - PHRASE // 2, PHRASE)]
                 score = begin + min(pause(backing, e - PHRASE, e) + 8, 0) / 3 + 0.3 * np.mean(inner) \
-                    + 0.6 * edge[e] - abs(size * secs - SLOT_TARGET) / 25 + 0.5 * (size % PHRASE == 0)
+                    + 0.6 * edge[e] - abs(size * secs - SLOT_TARGET) / 25 + 0.5 * (size % PHRASE == 0) \
+                    + FAMOUS * (peak[heard: e - PHRASE + 1].max() + part(heard, e) / top) - leaving[e]
                 if best is None or score > best[2]:
                     best = (s, e, float(score))
         if best:
@@ -484,7 +553,9 @@ def plan(order, own_kinds={}, own_slots={}):
             raise ValueError(f"no steady {SLOT[0]} s stretch in {t['title']}; take it out of the folder")
         s, e, _ = slot
         n = len(t["beats"]) - 1
-        pre = min({"first": PHRASE, "mashup": PHRASE, "blend": LEAD}.get(kin, 0), s // 4 * 4)
+        pre = min({"first": PHRASE, "mashup": PHRASE + PICKUP, "blend": LEAD, "build": PICKUP}.get(kin, 0), s // 4 * 4)
+        sing = s - PHRASE if kin == "mashup" else s  # the beat its singer is due
+        early = min(PICKUP, pre - (s - sing))
         own = [60 / bpm] * (e - s) if bpm else list(np.diff(t["beats"][s: e + 1]))
         if i == 0:
             spb += [own[0]] * pre
@@ -504,9 +575,19 @@ def plan(order, own_kinds={}, own_slots={}):
             spb += own[-1:] * 4
         steps.append({"t": t, "bpm": bpm, "in": kin, "out": out, "s": s, "e": e, "start": take - pre, "take": take,
                       "leave": len(spb), "pieces": pieces, "tail": min(TAIL, n - e), "shift": shifts[i], "layer": None,
+                      "sing_in": breath(t, sing, -early, 0.25)[0] if kin in ("blend", "mashup", "build") else 0,
+                      # a blend plays on past e; a mashup loops there, so its singer has to stop before
+                      "sing_out": breath(t, e, *((-0.5, min(PICKUP, n - e)) if out == "blend" else (-PICKUP, 0)))[0]
+                      if out in ("blend", "mashup") else 0,
                       "clash": bool(i) and key_dist(order[i - 1][0]["key"], shift_key(t["key"], shifts[i])) > 2})
+    blends = 0
     for a, b in zip(steps, steps[1:]):
         a["clash_out"] = b["clash"]
+        if a["out"] == "blend":
+            a["style"] = b["came"] = BLENDS[blends % len(BLENDS)]
+            blends += 1
+    import builds  # it needs this module first
+    builds.pick(steps)
     add_layers(steps)
     clock = 0.5 + np.concatenate([[0], np.cumsum(spb + [spb[-1]] * 2 * PHRASE)])
     return steps, clock
@@ -533,38 +614,13 @@ def add_layers(steps):
     good = [s for s in steps if s["bpm"]]
     share = lambda s: s["t"]["drum"][s["s"]: s["e"]].mean() / s["t"]["rms"][s["s"]: s["e"]].mean()
     bank = [(s["t"], *best_loop(s["t"])) for s in good]
+    used = []  # the best loop fits half the set: pass it around so nobody hears the same two bars all night
     for s in sorted(good, key=share)[: len(steps) // 3]:
         near = [(q, t, k) for t, k, q in bank if t is not s["t"] and abs(s["bpm"] / t["bpm"] - 1) <= 0.12]
         if near:
-            _, t, k = max(near, key=lambda b: b[0])
+            _, t, k = max(near, key=lambda b: b[0] / (1 + used.count(b[1]["title"])))
+            used.append(t["title"])
             s["layer"] = (t, k)
-
-
-# ---------- drum sounds ----------
-# kick and snare adapted from ai-remixmate's scripts/core/beat_synth.py
-# MIT License, Copyright (c) 2025 Aditya Chunduri
-
-def noise(n, lo, seed=1):
-    return sosfiltfilt(butter(2, lo, "high", fs=SR, output="sos"), np.random.default_rng(seed).standard_normal(n))
-
-
-def kick_sound():
-    t = np.arange(int(0.4 * SR)) / SR
-    y = np.sin(np.cumsum(2 * np.pi * (50 + 100 * np.exp(-t / 0.07)) / SR)) * np.exp(-t / 0.2)
-    return y / np.abs(y).max()
-
-
-def snare_sound():
-    t = np.arange(int(0.2 * SR)) / SR
-    y = 0.5 * np.sin(2 * np.pi * 180 * t) * np.exp(-t / 0.025) + 0.5 * noise(len(t), 900) * np.exp(-t / 0.06)
-    return y / np.abs(y).max()
-
-
-def impact_sound():
-    t = np.arange(2 * SR) / SR
-    y = np.sin(np.cumsum(2 * np.pi * (38 + 60 * np.exp(-t / 0.15)) / SR)) * np.exp(-t / 0.5) \
-        + 0.25 * noise(len(t), 3000) * np.exp(-t / 0.45)
-    return y / np.abs(y).max()
 
 
 # ---------- rendering ----------
@@ -604,19 +660,13 @@ def stretch(y, src, out, shift=0):
         return sf.read(fo, dtype="float32", always_2d=True)[0]
 
 
-def place(y, sound, at, level):
-    i = int(at)
-    if 0 <= i < len(y):
-        n = min(len(sound), len(y) - i)
-        y[i: i + n] += (level * sound[:n]).astype(np.float32)[:, None]
-
-
 def render_track(st, clock):
     """One song's part of the mix: (audio, start sample, seconds its beats miss the clock by)."""
     t, beats = st["t"], st["t"]["beats"]
     x = decode(t["path"])
     src = np.hstack([x] + [stem(t["path"], k, len(x)) for k in STEMS])
-    y, src_pos, cnt = splice(src, beats, st["pieces"])
+    pieces = st["pieces"][:1] if st["out"] == "build" else st["pieces"]
+    y, src_pos, cnt = splice(src, beats, pieces)
     del x, src
     when = lambda g: np.interp(g, np.arange(len(clock)), clock)  # global beat -> seconds
     t0 = when(st["start"]) - PRE
@@ -626,34 +676,40 @@ def render_track(st, clock):
     up = lambda a, b: np.sin(np.clip((u - a) / (b - a), 0, 1) * np.pi / 2)
     down = lambda a, b: np.cos(np.clip((u - a) / (b - a), 0, 1) * np.pi / 2)
     T, L = st["take"], st["leave"]
+    sing, hush = T + st["sing_in"], L + st["sing_out"]  # between two lines, not on the bar line
     g_oth, g_voc, g_drm, g_bas = (np.ones(len(y), np.float32) for _ in range(4))
     lows = np.ones(len(y), np.float32)  # everything under 150 Hz: one song owns it at a time
 
     if st["in"] == "blend":
         lows *= up(T - 0.125, T + 0.125)
         g_bas *= up(T - 0.125, T + 0.125)
-        g_voc *= up(T - 0.5, T)
+        g_voc *= up(sing - 0.25, sing)
         g_drm *= 0.8 * up(T - LEAD, T - LEAD / 2) + 0.2 * up(T - 0.125, T)
         # clashing keys: only the drums come in early
         g_oth *= up(T - 1, T) if st["clash"] else 0.7 * up(T - LEAD, T - 4) + 0.3 * up(T - 0.125, T)
     elif st["in"] == "mashup":  # the new singer over the old song
         for g in (lows, g_bas, g_drm, g_oth):
             g *= up(T - 0.125, T + 0.125)
-        g_voc *= up(T - PHRASE, T - PHRASE + 0.5)
+        g_voc *= up(sing - PHRASE - 0.25, sing - PHRASE)
+    elif st["in"] == "build":  # the first words may come in over the last beats of the build-up
+        for g in (lows, g_bas, g_drm, g_oth):
+            g *= up(T - 0.02, T)
+        g_voc *= up(sing - 0.05, sing)
     elif st["in"] == "first":
         g_all = up(st["start"], st["start"] + 2)
         for g in (g_oth, g_voc, g_drm, g_bas):
             g *= g_all
+    style = st.get("style")
     if st["out"] in ("blend", "mashup"):
         n = st["tail"]  # some songs end sooner
         lows *= down(L - 0.125, L + 0.125)
         g_bas *= down(L - 0.125, L + 0.125)
-        g_voc *= down(L - 0.5, L + 1.5) if st["out"] == "blend" else down(L - PHRASE - 0.5, L - PHRASE)
-        g_oth *= down(L, L + (n // 4 if st["clash_out"] else n))
+        g_voc *= down(hush - 0.25, hush + 0.5) if st["out"] == "blend" else down(hush - PHRASE - 0.25, hush - PHRASE + 0.25)
+        g_oth *= down(L, L + (n // 4 if st["clash_out"] or style == "throw" else n))
         g_drm *= down(L + n // 4, L + n)
-    elif st["out"] == "build":
-        g_drm *= down(L - PHRASE - 0.05, L - PHRASE + 0.05)
-        g_bas *= down(L - PHRASE - 0.05, L - PHRASE + 0.05)
+    elif st["out"] == "build":  # builds.py takes over from here
+        for g in (lows, g_oth, g_voc, g_drm, g_bas):
+            g *= down(L - PHRASE - 0.02, L - PHRASE + 0.02)
 
     s, e = st["s"], st["e"]
     gain = loudness_gain(t, s, e)
@@ -663,6 +719,22 @@ def render_track(st, clock):
     if lows.min() < 1:
         out = out - sosfiltfilt(BASS_LP, out, axis=0) * (1 - lows)[:, None]
     out = (out * gain).astype(np.float32)
+    at = lambda g: int(np.clip((when(g) - t0) * SR, 0, len(out)))
+    if st["out"] == "blend" and style == "sweep":
+        i, j = at(L - LEAD), at(L + st["tail"])
+        out[i:j] = sweep(out[i:j], [0, 80, 200, 450, 900, 1600])
+        out[j:] *= 0  # it has faded out by now
+    if st.get("came") == "sweep":
+        i, j = at(T - LEAD), at(T)
+        out[i:j] = sweep(out[i:j], [350, 600, 1100, 2200, 5000, 0], "low")
+    if st["out"] == "blend" and style == "throw":
+        i, j = at(hush - 1), at(hush)
+        word = sosfiltfilt(LAYER_HP, voc[i:j] * g_voc[i:j, None], axis=0) * gain * np.hanning(j - i)[:, None] ** 0.3
+        out = np.pad(out, ((0, max(at(L) + 7 * (j - i) - len(out), 0)), (0, 0)))
+        for k in range(1, 8):  # three quarters of a beat apart, so the repeats dance around the new song's beat
+            m = i + int(0.75 * k * (j - i))
+            seg = word[: max(len(out) - m, 0)]
+            out[m: m + len(seg)] += (0.65 ** k * seg).astype(np.float32)
 
     if st["layer"]:
         lt, k = st["layer"]
@@ -679,31 +751,7 @@ def render_track(st, clock):
         out[i: i + m] += (ly[:m] * fade).astype(np.float32)
 
     sec = lambda g: (when(g) - t0) * SR
-    if st["out"] == "build":
-        a, b = int(sec(L - PHRASE)), min(int(sec(L)), len(out))
-        seg, pos = out[a:b].copy(), np.linspace(0, 1, b - a)
-        cuts = [40, 150, 350, 700, 1200, 1800]
-        sweep = np.zeros_like(seg)
-        for j, f in enumerate(cuts):
-            w = np.clip(1 - np.abs(pos * (len(cuts) - 1) - j), 0, 1)[:, None]
-            sweep += (sosfilt(butter(2, f, "high", fs=SR, output="sos"), seg, axis=0) * w).astype(np.float32)
-        d = int((sec(L) - sec(L - 1)) / 2)
-        for j in (1, 2, 3):  # echo gets wetter as the roll tightens
-            sweep[j * d:] += (0.5 ** j * pos[j * d:, None] * sweep[:-j * d]).astype(np.float32)
-        # the filter eats most of the energy just when it should be growing, so win it back beat by beat (12 dB at most)
-        level = np.sqrt(np.convolve((sweep ** 2).mean(1)[::64], np.ones(2 * d // 64) / (2 * d // 64), "same") + 1e-12)
-        want = 10 ** ((TARGET_RMS_DB - 4 + 3 * pos[::64]) / 20)
-        sweep *= np.interp(np.arange(b - a), np.arange(len(level)) * 64, np.clip(want / level, 0.5, 4))[:, None].astype(np.float32)
-        rise = noise(b - a, 2500) * pos ** 2
-        sweep += (0.12 * rise / np.abs(rise).max())[:, None].astype(np.float32)
-        out[a:b] = sweep
-        kick, snare = kick_sound(), snare_sound()
-        for g in range(16):  # keep the floor moving, then roll 1/4, 1/8, 1/16 and leave the last beat empty
-            place(out, kick, sec(L - PHRASE + g), 0.5)
-        for a0, a1, div in ((8, 16, 1), (16, 24, 2), (24, 31, 4)):
-            for g in np.arange(a0, a1, 1 / div):
-                place(out, snare, sec(L - PHRASE + g), 0.15 + 0.35 * g / PHRASE)
-    elif st["out"] in ("echo", "last"):
+    if st["out"] in ("echo", "last"):
         a, b = int(sec(L - 5)), min(int(sec(L - 4)), len(out))
         tail = out[a:b] - sosfiltfilt(BASS_LP, out[a:b], axis=0)
         tail = tail * np.minimum(1, np.minimum(np.arange(b - a), b - a - np.arange(b - a)) / (SR / 200))[:, None]
@@ -755,13 +803,13 @@ class Writer:
 
 
 def check_mix(path, steps, clock):
-    """Listen back to the rendered file: silent gaps outside echo-outs, and clipping."""
+    """Listen back to the rendered file: silent gaps outside echo-outs and build-ups, and clipping."""
     hop, lv, peak = SR // 20, [], 0.0
     for b in sf.blocks(path, hop):
         lv.append(np.sqrt((b ** 2).mean()))
         peak = max(peak, float(np.abs(b).max()))
     quiet, bad, run = np.array(lv) < 10 ** (-45 / 20), [], 0
-    calm = [(clock[s["leave"] - 5], clock[s["leave"]]) for s in steps if s["out"] == "echo"]
+    calm = [(clock[s["leave"] - pause], clock[s["leave"]]) for s in steps if (pause := {"echo": 5, "build": 13}.get(s["out"]))]
     for i, q in enumerate(quiet[: int(clock[steps[-1]["leave"] - 4] * 20)]):
         run = run + 1 if q else 0
         at = i / 20
@@ -772,12 +820,18 @@ def check_mix(path, steps, clock):
 
 def render_mix(steps, clock, out, say=print):
     """Render a plan to an mp3 and its tracklist; say() gets a line per finished song. Returns the problems found."""
+    import builds
     wav, lines, notes = out.with_suffix(".wav"), [], []
     w = Writer(wav)
     with ThreadPoolExecutor(3) as pool:  # ponytail: 3 songs at a time keeps it under ~3 GB of RAM
         for c in range(0, len(steps), 3):
-            for st, (y, start, miss) in zip(steps[c: c + 3], pool.map(lambda s: render_track(s, clock), steps[c: c + 3])):
+            # a build-up starts after its song and before the next one, so it goes to disk between the two
+            extra = [pool.submit(builds.render, a, b, clock) if a["out"] == "build" else None
+                     for a, b in zip(steps[c: c + 3], steps[c + 1: c + 4] + [None])]
+            for st, (y, start, miss), more in zip(steps[c: c + 3], pool.map(lambda s: render_track(s, clock), steps[c: c + 3]), extra):
                 w.add(y, max(start, 0))
+                if more:
+                    w.add(*more.result())
                 t, at, secs = st["t"], int(clock[st["take"]]), clock[st["leave"]] - clock[st["take"]]
                 speed = f"{100 * (st['bpm'] / t['bpm'] - 1):+.0f}%" if st["bpm"] else "own speed"
                 lines.append(f"{at // 60:02d}:{at % 60:02d}  {t['title']}  ({secs:.0f} s from "

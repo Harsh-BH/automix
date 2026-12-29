@@ -6,11 +6,15 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
 <title>automix party screen</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/show.css">
 </head>
 <body class="show">
-<canvas id="art" role="img" aria-label="A rangoli that moves with the music"></canvas>
-<div class="words"><h1 id="title"></h1><p id="next"></p></div>
-<p id="hint">Drag this window to your TV and press F for full screen</p>
+<canvas id="art" role="img" aria-label="Pictures that move with the music"></canvas>
+<div class="words"><span id="start">now playing</span><h1 id="title"></h1><p id="next"></p><button id="sing" aria-controls="lyrics">Lyrics</button><time id="clock"></time></div>
+<div id="tip" role="status" hidden></div>
+<section id="lyrics" aria-label="Lyrics" hidden><h2></h2><div></div></section>
+<aside id="ask" hidden><img id="code" alt="QR code of the request page"><h2>Ask for a song</h2><p id="where"></p></aside>
+<p id="hint">Drag this window to your TV. F: full screen. ← and →: change the visuals. L: lyrics</p>
 <script src="/show.js" type="module"></script>
 </body>
 </html>

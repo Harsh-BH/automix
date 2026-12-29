@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:">
+<link rel="icon" href="data:,">
+<title>Ask for a song</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="ask">
+<h1>Ask for a song</h1>
+<p id="now"></p>
+<section id="mine" hidden aria-label="Your songs"><h2>Your songs</h2><ul id="yours"></ul></section>
+<label for="name">Your name, so the DJ knows who asked</label>
+<input id="name" type="search" maxlength="24" autocomplete="given-name">
+<label for="find">Find a song</label>
+<input id="find" type="search" autocomplete="off">
+<ul id="list"></ul>
+<p id="note" role="status"></p>
+<script src="/ask.js" type="module"></script>
+</body>
+</html>

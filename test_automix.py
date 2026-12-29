@@ -6,8 +6,8 @@ import numpy as np
 import soundfile as sf
 
 import automix
-from automix import (JUMP, PHRASE, PRE, SLOT, SR, START_BY, STRETCH, bar_phase, camelot, detect_key, key_dist,
-                     kick_offset, kick_sound, loop_roll, plan, prepare, regularize, render_track, running_order,
+from automix import (JUMP, PHRASE, PICKUP, PRE, SLOT, SR, START_BY, STRETCH, bar_phase, breath, camelot, detect_key, key_dist,
+                     find_slot, kick_offset, kick_sound, loop_roll, plan, prepare, regularize, render_track, running_order,
                      shift_key, speeds, splice)
 
 
@@ -113,6 +113,41 @@ def test_whole_mix_stays_on_the_clock():
                 assert np.isfinite(y).all() and np.abs(y).max() < 3
         finally:
             automix.CACHE = real
+
+
+def test_no_word_is_cut_when_singers_change():
+    v = np.full(2000, 0.001)
+    v[int(38.9 / 0.05): int(41.8 / 0.05)] = 0.2  # a line from 38.9 s to 41.8 s
+    v[int(60 / 0.05): int(70.7 / 0.05)] = 0.2
+    t = {"beats": np.arange(200) * 0.5, "voc_env": v}
+    at, loud = breath(t, 80, -PICKUP, 0.25)  # the song takes over at 40 s, in the middle of that line
+    assert loud < 0.05 and 38 <= 40 + at * 0.5 <= 38.9
+    at, loud = breath(t, 140, -0.5, PICKUP)  # it hands over at 70 s, just before the last word ends
+    assert loud < 0.05 and 70.7 <= 70 + at * 0.5 <= 71.2
+    assert abs(breath(t, 100, -PICKUP, 0.25)[0]) < 0.01  # nobody is singing: right on the bar line
+
+
+def test_slot_plays_the_whole_hook():
+    beats, rng = 0.5 + np.arange(480) * 0.5, np.random.default_rng(0)
+    frames = {k: rng.uniform(0.1, 0.12, 4820) for k in ("voc_env", "rms_env", "drum_env")}
+    song = {"beats_raw": beats, "downbeats_raw": beats[::4], "kick_offset": 0.0, "title": "Kala Chashma",
+            "chroma": rng.uniform(0, 1, (2410, 12)), **frames}
+    verse = [[t + 0.5, f"verse {chr(97 + t // 4 % 26) * 3}"] for t in range(4, 236, 4)]
+    for first in (52, 84, 100):  # the hook is sung for 16 s from here
+        lines = [[t, "tenu kala chashma"] if first <= t < first + 16 else [t, w] for t, w in verse]
+        s, e, _ = find_slot(prepare({**song, "famous": {"heat": [], "lines": lines}}), 120, False, False)
+        assert beats[s] <= first + 1 and beats[e] >= first + 16, (first, beats[s], beats[e])
+
+
+def test_slot_avoids_beats_the_tracker_guessed():
+    rng = np.random.default_rng(0)
+    beats = 0.5 + np.arange(400) * 0.5
+    doubles = beats[40:140:3] + 0.09  # from 20 s to 70 s it hears two beats where there is one
+    frames = {k: rng.uniform(0.1, 0.2, 4020) for k in ("voc_env", "rms_env", "drum_env")}
+    t = prepare({"beats_raw": np.sort(np.r_[beats, doubles]), "downbeats_raw": beats[::4], "kick_offset": 0.0,
+                 "chroma": rng.uniform(0, 1, (2010, 12)), **frames})
+    s, e, _ = find_slot(t, 120, False, False)
+    assert t["stray"].sum() > 25 and t["stray"][s: e].mean() <= 0.06
 
 
 def test_regularize_fills_half_time_and_drops_extras():

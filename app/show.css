@@ -1,0 +1,39 @@
+/* The party screen: the media players and screensavers of 2001 over a taskbar, with the request code in a little window.
+   Everything is drawn here, no borrowed artwork. */
+body.show {
+  --vocals: #e8342a; --drums: #ffa51f; --bass: #4a88ff; --melody: #4fe0a0; --led0: #17c42c; --led1: #f2e205; --led2: #f0301c; /* the four parts: 12 or more apart (OKLab) for every pair, also colour-blind */
+  --ui: Tahoma, "DejaVu Sans Condensed", Verdana, sans-serif; --title: "Trebuchet MS", "DejaVu Sans Condensed", Tahoma, sans-serif;
+  --caption: linear-gradient(180deg, #0997ff, #0053ee 8%, #0050ee 40%, #06f 88%, #06f 93%, #005bff 95%, #003dd7 96%, #003dd7);
+  display: block; padding: 0; background: #000; color: #fff; font-family: var(--ui); overflow: hidden; cursor: none;
+}
+body.show.moved { cursor: default; }
+.show canvas { position: fixed; inset: 0; width: 100%; height: 92.5vh; }
+.show .words { position: fixed; left: 0; right: 0; bottom: 0; height: 7.5vh; display: flex; align-items: stretch; gap: 1.4vh;
+  background: linear-gradient(180deg, #1f2f86, #3165c4 3%, #3682e5 6%, #4490e6 10%, #3883e5 12%, #2b71e0 15%, #2663da 18%, #235bd6 20%, #2258d5 23%, #2157d6 38%, #245ddb 54%, #2562df 86%, #245fdc 89%, #2158d4 92%, #1d4ec0 95%, #1941a5 98%); }
+.show .words > * { margin: 0; white-space: nowrap; font: 2.8vh/7.2vh var(--title); text-shadow: 1px 1px 2px #0009; }
+.show #start { padding: 0 3.6vh 0 2vh; border-radius: 0 2.4vh 2.4vh 0; font-size: 3.5vh; font-weight: 700; font-style: italic;
+  background: linear-gradient(180deg, #7bc47b, #3f9a3f 9%, #3a8f3a 35%, #348534 70%, #3d983d 90%, #256b25); box-shadow: inset 0 3px 5px #ffffff59, inset -4px -3px 8px #14471499, 2px 0 5px #0006; }
+.show #title { min-width: 0; margin: 0.8vh 0; padding: 0 2.4vh; font-size: 3.4vh; font-weight: 700; line-height: 5.9vh; overflow: hidden; text-overflow: ellipsis; border-radius: 0.5vh; background: linear-gradient(180deg, #153f8f, #1e52b7 25%); box-shadow: inset 1px 1px 3px #0c2a66; }
+.show #title:empty { visibility: hidden; }
+.show #next { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.show #sing { margin: 0.8vh 0; padding: 0 2.4vh; border: 0; border-radius: 0.5vh; color: #fff; font-size: 2.8vh; line-height: 5.9vh; cursor: inherit; background: linear-gradient(180deg, #6aa5f7, #3c81f3 12%, #3a7df0 85%, #2c66cf); box-shadow: inset 1px 1px 1px #ffffff66, 1px 1px 2px #0006; }
+.show #sing:focus-visible { outline: 0.3vh dotted #fff; outline-offset: -0.9vh; }
+.show #clock { padding: 0 2.4vh; font-size: 3vh; background: linear-gradient(180deg, #0c59b9, #139ee9 10%, #18b5f2 14%, #1290e8 22%, #0d8dea 60%, #0f8fe9 85%, #0a62c4); border-left: 1px solid #092e51; }
+#tip { position: fixed; right: 3vh; bottom: 10vh; max-width: 62vw; padding: 1.6vh 2.6vh; background: #ffffe1; color: #000; border: 1px solid #000; border-radius: 1.4vh; box-shadow: 3px 4px 6px #0007; font: 2.6vh/1.2 var(--ui); }
+#tip b { display: block; font: 700 5.4vh/1.15 var(--title); }
+#tip::after { content: ""; position: absolute; right: 5vh; bottom: -2.4vh; width: 2.4vh; height: 2.4vh; background: #ffffe1; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+#ask { position: fixed; top: 3vh; right: 3vh; width: 28vh; min-width: 170px; display: flex; flex-direction: column; padding-bottom: 1.4vh; text-align: center; background: #ece9d8; color: #000; border: 0.4vh solid #0855dd; border-top: 0; border-radius: 1vh 1vh 0 0; box-shadow: 4px 4px 12px #0009; }
+#ask h2 { order: -1; padding: 0 1.4vh; background: var(--caption); border-radius: 0.8vh 0.8vh 0 0; color: #fff; font: 700 2.5vh/4.4vh var(--title); text-align: left; text-shadow: 1px 1px 1px #0f1089; }
+#ask img { margin: 1.4vh 1.4vh 0; border: 1px solid #7f9db9; }
+#ask p { margin: 0.6vh 1.4vh 0; font-size: clamp(14px, 1.9vh, 26px); overflow-wrap: anywhere; }
+/* the words instead of the visuals, on the blue of the welcome screen of 2001 */
+#lyrics { position: fixed; inset: 0 0 7.5vh; display: flex; flex-direction: column; background: radial-gradient(circle at 12% 0, #7f9ff0, #4668cf 38%, #3b5cc2); color: #fff; text-align: center; }
+#lyrics h2 { margin: 0; padding: 0 3vh; background: #00309c; border-bottom: 0.4vh solid #a9c1ff; font: italic 700 4vh/9vh var(--title); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lyrics div { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 2vh; padding: 0 5vh; overflow: hidden; }
+#lyrics p { flex: none; margin: 0; min-height: 5.4vh; font: 3.8vh/1.35 var(--ui); color: #dbe5ff; text-wrap: balance; }
+#lyrics small { display: block; font-size: 0.84em; }
+#lyrics p.sung { min-height: 9vh; color: #fff; font-size: 7.4vh; line-height: 1.25; font-weight: 700; text-shadow: 0.3vh 0.3vh 0 #00309c; }
+#lyrics p.sung small { color: #ffe98a; }
+body:has(#ask:not([hidden])) #lyrics :is(h2, div) { padding-inline: 34vh; }
+body:has(#lyrics:not([hidden])) :is(#tip, #hint) { display: none; } /* the title is already there */
+#hint { position: fixed; top: 16px; left: 0; right: 0; margin: 0; text-align: center; font-size: 16px; text-shadow: 0 0 4px #000, 0 0 4px #000; }

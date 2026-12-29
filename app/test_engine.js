@@ -161,7 +161,10 @@ const tests = {
   fades_match_automix_py() { // LEAD = 16 beats into a blend, PHRASE = 32 into a mashup; an export must sound like the app
     const at = (kind, u) => automation({ in: kind, out: "last", take: 100, leave: 300, clash: false }, u), is = (a, b) => assert(Math.abs(a - b) < 1e-6, `${a} is not ${b}`);
     is(at("blend", 84).drums, 0); is(at("blend", 84).melody, 0); is(at("blend", 92).drums, 0.8); is(at("blend", 96).melody, 0.7); is(at("blend", 99.8).bass, 0); is(at("blend", 101).low, 1);
-    is(at("mashup", 67.9).vocals, 0); is(at("mashup", 68.5).vocals, 1); is(at("mashup", 99).drums, 0);
+    is(at("mashup", 67.7).vocals, 0); is(at("mashup", 68).vocals, 1); is(at("mashup", 99).drums, 0);
+    const sung = (kin, out, u) => automation({ in: kin, out, take: 100, leave: 300, tail: 32, clash: false, sing_in: -2, sing_out: out === "blend" ? 2 : -1 }, u).vocals; // a line that starts before its song's bar, or runs past the end
+    is(sung("blend", "last", 97.75), 0); is(sung("blend", "last", 98), 1); is(sung("mashup", "last", 65.75), 0); is(sung("mashup", "last", 66), 1); is(sung("build", "last", 97.9), 0); is(sung("build", "last", 98), 1);
+    is(at("build", 99.9).melody, 0); is(at("build", 99.9).low, 0); is(at("build", 100).drums, 1); is(sung("first", "blend", 301.7), 1); is(sung("first", "blend", 302.5), 0); is(sung("first", "mashup", 266.7), 1); is(sung("first", "mashup", 267.3), 0);
   },
   auto_dj_plays_a_plan_and_lets_go() {
     const said = [], e = new Engine((m) => said.push(m.t));

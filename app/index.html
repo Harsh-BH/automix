@@ -24,6 +24,7 @@
     <button id="rec" aria-pressed="false" title="Record what you play to an MP3 in Music/Mixes">Record</button>
     <button id="export" title="Render the planned set to an MP3 in Music/Mixes, at automix's best quality">Export set</button>
     <button id="screen" title="Open visuals for a TV or projector">Party screen</button>
+    <button id="requests" title="Let guests ask for songs from their phones">Requests</button>
     <button id="learn" title="Short lessons on the real controls">Learn</button>
     <button id="help" class="quiet" title="Keyboard shortcuts (?)">Keys</button>
   </div>
@@ -50,6 +51,7 @@
   <section class="deck" id="deck1" aria-label="Deck B"></section>
   <section class="library" aria-label="Songs">
     <div class="libhead"><h2>Songs</h2><input id="find" type="search" placeholder="Find a song" aria-label="Find a song"><span id="counts"></span><button id="addsongs" title="Add songs from YouTube Music">Add songs</button></div>
+    <div id="wishes" class="wishes" role="group" aria-label="Songs your guests asked for" hidden></div>
     <div class="scroll"><table><thead><tr id="heads"></tr></thead><tbody id="songs"></tbody></table></div>
   </section>
   <section class="beats" id="beats" aria-label="Drums and effects"></section>
@@ -61,6 +63,12 @@
   <p id="ytsum" role="status"></p>
   <div class="found"><table><tbody id="ytlist"></tbody></table></div>
   <form method="dialog"><button id="ytall" type="button" class="main" hidden></button><button>Close</button></form>
+</dialog>
+<dialog id="guests" aria-labelledby="guesthead">
+  <h2 id="guesthead">Song requests</h2>
+  <p id="guestinfo"></p>
+  <div id="guestway" hidden><img id="guestcode" alt="QR code of the request page"><p id="guesturl"></p></div>
+  <form method="dialog"><button id="guestgo" type="button" class="main"></button><button>Close</button></form>
 </dialog>
 <dialog id="keys">
   <h2>Keyboard</h2>

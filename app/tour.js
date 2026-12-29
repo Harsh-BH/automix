@@ -61,8 +61,9 @@ export function startLessons(app) {
       { at: () => $("inspect").querySelector(".row"), title: "Choose the change", text: "Pick how it changes into the next song, then press Hear the change to listen. Earlier, Later and Take out change the order. Dragging blocks works too." },
       { at: () => document.querySelector(".setbar"), title: "Save it", text: "Undo takes back your last change. Press Save, type a name, and this set is there next time.", when: () => did.has("save") },
     ] },
-    { name: "Party time", about: "Big screen, recording, exporting", steps: [
-      { at: () => $("screen"), title: "Party screen", text: "Opens a second window that moves with the music. Drag it to a TV or projector and press F for full screen." },
+    { name: "Party time", about: "Big screen, requests, recording, exporting", steps: [
+      { at: () => $("screen"), title: "Party screen", text: "Opens a second window that moves with the music. Drag it to a TV or projector and press F for full screen. Lyrics on its taskbar swaps the visuals for the words of the song." },
+      { at: () => $("requests"), title: "Song requests", text: "Guests scan a code and ask for songs from their phones. You press Play soon or No above the song list. The code also shows on the party screen." },
       { at: () => $("rec"), title: "Record", text: "Saves exactly what you play, tricks included, as an MP3 in Music/Mixes." },
       { at: () => $("export"), title: "Export set", text: "Makes an MP3 of the planned set at the best quality, without playing it. It takes a few minutes, and you can keep playing." },
       { at: () => $("phones"), title: "Headphones", text: "If you have two outputs, choose the headphones here. Then press Phones under a deck to hear it before the crowd does." },

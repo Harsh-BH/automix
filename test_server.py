@@ -25,8 +25,11 @@ def test_edits_are_checked_and_the_past_stays_put():
         first = server.make_plan(lib, {})[0]
         assert sorted(ids(first)) == ["a", "b", "c", "d"] and len(first["spb"]) >= first["steps"][-1]["leave"]
 
+        assert server.song_info({**songs[0], "famous": {"lines": [[1.5, "ला ला"]]}})["lines"] == [[1.5, "ला ला", "La la"]] and server.song_info({**songs[0], "famous": {}})["lines"] == []
         odd = server.make_plan(lib, {"order": ["d", "nope", "a", "d"], "kinds": {"d": "wobble", "zzz": "echo"}, "slots": {"a": [-50, 99999]}})[0]
         assert ids(odd) == ["d", "a"] and odd["steps"][0]["out"] in odd["steps"][0]["can"]
+        late = ids(server.make_plan(lib, {"order": ["d", "a", "c"], "pinned": 2})[0])  # b became ready during the set
+        assert late == ["d", "a", *[i for i in ids(first) if i in "bc"]], late
         n = len(songs[0]["beats"]) - 1
         assert 0 <= odd["steps"][1]["s"] < odd["steps"][1]["e"] <= n - 8 and odd["steps"][1]["s"] % 4 == 0
         for bad in ({"slots": {"a": "xy"}}, {"order": 5}):

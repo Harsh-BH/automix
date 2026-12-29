@@ -157,13 +157,15 @@ const wishKey = () => "wish:" + folder;
 const clockAt = (b) => { const c = plan.clock, i = clamp(Math.floor(b), 0, c.length - 2); return c[i] + (b - i) * (c[i + 1] - c[i]); };
 const stepNow = () => { let i = 0; plan.steps.forEach((s, k) => { if (s.take <= st.beat + 0.05) i = k; }); return i; };
 
-/** Ask automix.py for a plan with the user's choices. While it plays, what has already happened is pinned. */
-async function replan() {
-  const mine = ++planning, live = djOn() && plan;
-  let order = wish.order;
+/** Ask automix.py for a plan with the user's choices. While it plays, what has already happened is pinned.
+ * grow: let songs that are ready by now join. That can take long, so it gives way to any other plan; true if it was used. */
+async function replan(grow = false) {
+  const mine = grow ? planning : ++planning, live = djOn() && plan;
+  let order = wish.order, pinned;
   if (live) {
     let i = stepNow();
     if (plan.steps[i + 1] && st.beat >= plan.steps[i + 1].start - 4) i++;
+    if (grow && !order) pinned = i + 2; // nobody arranged this set: the others go after the next song, which is loaded
     order = order || plan.steps.map((s) => s.id);
     const past = plan.steps.slice(0, i + 1);
     past.forEach((s, k) => {
@@ -172,16 +174,17 @@ async function replan() {
     });
     order = [...past.map((s) => s.id), ...order.filter((id) => !past.some((s) => s.id === id))];
   }
-  const body = { order, kinds: { ...wish.kinds, ...locks.kinds }, slots: { ...wish.slots, ...locks.slots } };
+  const body = { order, pinned, kinds: { ...wish.kinds, ...locks.kinds }, slots: { ...wish.slots, ...locks.slots } };
   const p = await (await api("/plan", body)).json();
   if (mine !== planning) return;
   let t = 0.5;
   p.clock = [t, ...p.spb.map((x) => (t += x))];
-  plan = p; plan.body = body;
+  plan = p; plan.body = { ...body, order: order && p.steps.map((s) => s.id), pinned: undefined };
   for (const s of p.steps) infos.get(s.id)?.then((info) => followPlan(info)).catch(() => {});
   if (live && djOn()) send("plan", { steps: p.steps, spb: p.spb });
   store.set(wishKey(), wish);
   drawSet(); drawInspect();
+  return true;
 }
 const deckFor = (i) => (i + (st?.side ?? 0)) % 2;
 
@@ -203,9 +206,12 @@ async function startAuto(i = 0, beat = null) {
   try {
     send("autoOff"); send("stop", { d: 0 }); send("stop", { d: 1 }); send("stop", { d: 2 });
     locks = { kinds: {}, slots: {} };
-    const side = i % 2, two = [plan.steps[i], plan.steps[i + 1]];
+    const side = i % 2, mine = plan, two = [plan.steps[i], plan.steps[i + 1]];
     await Promise.all(two.map((s, k) => s && load(k, s.id)));
+    plan = mine; // songs that became ready meanwhile made a new plan, for other decks than these
     send("auto", { steps: plan.steps, spb: plan.spb, beat: beat ?? (i ? plan.steps[i].take : 0), side });
+    for (let k = 0; k < 100 && !djOn(); k++) await new Promise((r) => setTimeout(r, 20));
+    plan = mine; replan().catch(oops); // drops a plan still on its way, and takes in what was changed while the decks loaded
   } finally { preparing = false; paintTop(); }
 }
 
@@ -326,11 +332,16 @@ function reorder(id, to) {
   order.splice(clamp(to, 0, order.length), 0, id);
   edit(() => (wish.order = order));
 }
-function playNext(id) {
-  const from = plan.steps.findIndex((s) => s.id === id), cur = djOn() ? stepNow() : -1;
-  if (djOn() && from >= 0 && from <= cur) return toast("That song has already played.");
-  reorder(id, cur + 1 + (djOn() && plan.steps[cur + 1] && st.beat >= plan.steps[cur + 1].start - 4 ? 1 : 0));
-  toast(djOn() ? "It plays next." : "Added at the start of the set.");
+/** Put a song right after the one playing, or one later if the change into the next has begun. A guest's song goes behind the ones already promised. */
+function playNext(id, guest = false) {
+  const on = louder(), from = plan.steps.findIndex((s) => s.id === id), cur = djOn() ? stepNow() : on === undefined ? -1 : plan.steps.findIndex((s) => s.id === engineDeck(on).id);
+  if (from >= 0 && (djOn() ? from <= cur : from === cur)) { toast("That song has already played."); return false; }
+  const rest = plan.steps.map((s) => s.id).filter((x) => x !== id), first = cur < 0 ? 0 : rest.indexOf(plan.steps[cur].id) + 1;
+  let to = first + (djOn() && plan.steps[cur + 1] && st.beat >= plan.steps[cur + 1].start - 4 ? 1 : 0);
+  if (guest) while (guests.wishes.some((w) => w.state === "yes" && w.id === rest[to])) to++;
+  reorder(id, to);
+  toast(cur < 0 && to === 0 ? "Added at the start of the set." : to === first ? "It plays next." : `It plays in ${to - first + 1} songs.`);
+  return true;
 }
 
 // ---------- the planned set ----------
@@ -702,7 +713,8 @@ function fit(s) { // how well it would mix with what is playing
 let listSig = "";
 function drawSongs() {
   const q = $("find").value.trim().toLowerCase(), inSet = new Set(plan?.steps.map((s) => s.id)), live = [0, 1].map((d) => engineDeck(d)?.id);
-  const rows = songs.map((s) => ({ ...s, fit: fit(s) })).filter((s) => s.title.toLowerCase().includes(q))
+  const promised = new Map(guests.wishes.filter((w) => w.state === "yes").map((w) => [w.id, asker(w)]));
+  const rows = songs.map((s) => ({ ...s, fit: fit(s), by: promised.get(s.id) })).filter((s) => s.title.toLowerCase().includes(q))
     .sort((a, b) => (sort.up ? 1 : -1) * (sort.by === "key" ? (parseInt(a.key) || 99) - (parseInt(b.key) || 99) : typeof a[sort.by] === "number" ? a[sort.by] - (b[sort.by] ?? 1e9) : String(a[sort.by] ?? "").localeCompare(String(b[sort.by] ?? ""))));
   const sig = JSON.stringify([rows, [...inSet], live, sort, djOn()]);
   if (sig === listSig) return;
@@ -710,7 +722,7 @@ function drawSongs() {
   $("heads").replaceChildren(...COLS.map(([k, t]) => el("th", { "aria-sort": sort.by === k ? (sort.up ? "ascending" : "descending") : "none" }, button(t + (sort.by === k ? (sort.up ? " ↑" : " ↓") : ""), `Sort by ${t.toLowerCase()}`, () => { sort = { by: k, up: sort.by === k ? !sort.up : k !== "fit" }; drawSongs(); }))), el("th"));
   const wait = { waiting: "waiting its turn", analysing: "listening to it, about 3 minutes", failed: "couldn't be read", unusable: "too short to mix" };
   $("songs").replaceChildren(...rows.map((s) => {
-    const ok = s.state === "ready", sub = ok ? (!s.mixable ? `Decks only: ${s.why}` : s.trust < 0.6 ? "unsure where its bars start" : inSet.has(s.id) ? "" : "not in the set") : wait[s.state] + (s.why ? `: ${s.why}` : "");
+    const ok = s.state === "ready", sub = ok ? (!s.mixable ? `Decks only: ${s.why}` : s.trust < 0.6 ? "unsure where its bars start" : inSet.has(s.id) ? (s.by ? `asked for by ${s.by}` : "") : "not in the set") : wait[s.state] + (s.why ? `: ${s.why}` : "");
     return el("tr", { className: live.includes(s.id) ? "live" : "" },
       el("td", { title: s.title + (sub ? ` (${sub})` : "") }, s.title, ...(sub ? [el("small", { textContent: sub })] : [])),
       el("td", { textContent: ok ? s.bpm.toFixed(0) : "" }), el("td", { textContent: ok ? s.key : "" }), el("td", { textContent: ok ? time(s.duration) : "" }), el("td", { textContent: s.fit }),
@@ -731,7 +743,8 @@ async function poll() {
     if (r.folder !== folder) { folder = r.folder; $("folder").textContent = folder.split("/").pop(); wish = store.get(wishKey(), wish); drawSaved(""); }
     songs = r.songs;
     const ready = songs.filter((s) => s.mixable).map((s) => s.id).join();
-    if (ready !== readyBefore) { readyBefore = ready; if (ready) await replan(); else drawSet(); }
+    if (!ready) drawSet();
+    if (ready !== readyBefore && (!ready || await replan(true))) readyBefore = ready;
     const x = r.export;
     if (x.running) $("export").textContent = `Exporting ${x.done} of ${x.of}`;
     else if (exporting) {
@@ -834,17 +847,24 @@ function drawOverview(d) {
   g.fillStyle = C.ink; g.fillRect(x - 1, 0, 2, h);
 }
 
-const bins = new Uint8Array(spectrum.frequencyBinCount);
+const bins = new Uint8Array(spectrum.frequencyBinCount), scope = new Uint8Array(1024);
+/** How loud the mix is now in `n` steps from 30 Hz to 16 kHz, each 0 to 1. */
+function bands(n) {
+  spectrum.getByteFrequencyData(bins);
+  const bin = (i) => (30 * Math.pow(16000 / 30, i / n) * 4096) / SR;
+  return Array.from({ length: n }, (_, i) => { let m = 0; for (let k = Math.floor(bin(i)), to = Math.max(Math.ceil(bin(i + 1)), k + 1); k < to; k++) m = Math.max(m, bins[k]); return m / 255; });
+}
+/** 128 points of the sound wave itself, -1 to 1, starting where it rises through zero so the picture stands still. */
+function wavePoints() {
+  spectrum.getByteTimeDomainData(scope);
+  let a = 0; while (a < 500 && !(scope[a] < 128 && scope[a + 1] >= 128)) a++;
+  return Array.from({ length: 128 }, (_, i) => scope[(a % 500) + i * 4] / 128 - 1);
+}
 function drawSpectrum() {
   const [g, w, h] = sizeCanvas($("spectrum"));
-  spectrum.getByteFrequencyData(bins);
-  const bars = Math.floor(w / 5), f = (i) => 30 * Math.pow(16000 / 30, i / bars), at = (hz) => (Math.log(hz / 30) / Math.log(16000 / 30)) * w;
+  const at = (hz) => (Math.log(hz / 30) / Math.log(16000 / 30)) * w;
   g.fillStyle = C.dim;
-  for (let i = 0; i < bars; i++) {
-    let m = 0; const a = Math.floor((f(i) * 4096) / SR), b = Math.max(Math.ceil((f(i + 1) * 4096) / SR), a + 1);
-    for (let k = a; k < b; k++) m = Math.max(m, bins[k]);
-    const y = (m / 255) * (h - 2); g.fillRect(i * 5, h - y, 4, y);
-  }
+  bands(Math.floor(w / 5)).forEach((v, i) => { const y = v * (h - 2); g.fillRect(i * 5, h - y, 4, y); });
   g.fillStyle = C.faint; for (const hz of [200, 2500]) g.fillRect(at(hz), 0, 1, h); // where the EQ splits low, mid and high
 }
 
@@ -969,6 +989,55 @@ $("help").onclick = () => $("keys").showModal();
 $("find").oninput = drawSongs;
 $("export").onclick = async () => { try { await api("/export", plan.body); exporting = true; $("export").disabled = true; toast("Exporting in the background. You can keep playing."); setTimeout(poll, 300); } catch (e) { oops(e); } };
 
+// ---------- song requests from phones ----------
+
+let guests = { url: "", wifi: "", wishes: [] }, guestTimer, guestCall = 0, wishSig = "";
+const playingNow = () => (djOn() ? plan.steps[stepNow()].title : louder() === undefined ? "" : decks[louder()].info.title);
+const asker = (w) => { const named = w.names.filter(Boolean), n = w.names.length - 1; return (named[0] || "Someone") + (n ? ` and ${n} more` : ""); };
+/** Tell the request page what is playing (and `m`: opened, closed, or an answer), and show what guests want. */
+async function tellGuests(m = {}) {
+  const mine = ++guestCall, on = louder();
+  clearTimeout(guestTimer);
+  try {
+    const played = djOn() ? plan.steps.slice(0, stepNow() + 1).map((s) => s.id) : on === undefined ? [] : [engineDeck(on).id];
+    const r = await (await api("/guests", { ...m, now: playingNow(), played })).json();
+    if (mine !== guestCall) return;
+    const fresh = r.wishes.filter((w) => w.state === "waiting" && !guests.wishes.some((o) => o.id === w.id));
+    guests = r;
+    if (fresh.length) toast(fresh.length > 1 ? `${fresh.length} new song requests.` : `${asker(fresh[0])} asked for ${fresh[0].title}.`, ["Show", () => $("wishes").scrollIntoView({ block: "center" })]);
+    drawWishes();
+  } catch (e) { if (Object.keys(m).length) oops(e); else console.error(e); }
+  if (guests.url) guestTimer = setTimeout(tellGuests, 3000);
+}
+function drawWishes() {
+  const rows = guests.wishes.filter((w) => w.state === "waiting").map((w) => ({ ...w, fit: fit(songs.find((s) => s.id === w.id) || {}) })), sig = JSON.stringify([rows, guests.url]);
+  if (sig === wishSig) return;
+  wishSig = sig;
+  $("requests").textContent = rows.length ? `Requests ${rows.length}` : "Requests"; $("requests").classList.toggle("on", !!guests.url);
+  $("wishes").hidden = !rows.length;
+  $("wishes").replaceChildren(...rows.map((w) => el("div", { className: "wish" },
+    el("span", { title: `${w.title}, asked for by ${w.names.filter(Boolean).join(", ") || "someone"}` }, w.title, el("small", { textContent: `${asker(w)} asked` + (w.fit === "no" ? ", doesn't fit what's playing" : w.fit ? `, fits now: ${w.fit}` : "") })),
+    button("Play soon", `Play ${w.title} after this song and the requests before it`, () => { if (playNext(w.id, true)) tellGuests({ answer: w.id, state: "yes" }); }, { className: "main" }),
+    button("No", `Turn down ${w.title}`, () => { tellGuests({ answer: w.id, state: "no" }); toast(`Turned down ${w.title}.`, ["Undo", () => tellGuests({ answer: w.id, state: "waiting" })]); }))));
+  const open = !!guests.url;
+  $("guestinfo").textContent = open ? `Guests on ${guests.wifi ? `the Wi-Fi “${guests.wifi}”` : "the same network"} can scan this. It's on the party screen too. Nothing joins the set until you say yes, above the song list.`
+    : "Guests scan a code with their phone and ask for songs from this folder. You say yes or no to each one. They have to be on the same Wi-Fi as this computer.";
+  $("guestway").hidden = !open; $("guesturl").textContent = guests.url;
+  if (open) { $("guestcode").hidden = false; $("guestcode").src = "/qr.svg?" + guests.url; }
+  $("guestgo").textContent = open ? "Stop requests" : "Take requests"; $("guestgo").title = open ? "Closes the page on every phone and clears the list" : "";
+}
+$("guestcode").onerror = () => ($("guestcode").hidden = true); // no QR program: the address still works
+$("guestgo").onclick = async () => { $("guestgo").disabled = true; await tellGuests({ open: !guests.url }); $("guestgo").disabled = false; };
+$("requests").onclick = () => { did.add("requests"); $("guests").showModal(); };
+
+/** The lyrics around this moment, of the song whose singer is heard: two lines back, the one being sung, two ahead. */
+function sungNow() {
+  const voice = (d) => engineDeck(d).par.vocals * engineDeck(d).par.vol, d = [0, 1].filter((d) => engineDeck(d)?.playing && decks[d].info).sort((a, b) => voice(b) - voice(a))[0];
+  if (d === undefined) return null;
+  const { title, lines = [] } = decks[d].info, at = nowPos(d), n = lines.filter(([s]) => s <= at).length - 1;
+  return { title, lines: lines.length ? [-2, -1, 0, 1, 2].map((k) => lines[n + k]?.slice(1)) : null }; // each [words, the same in English letters]
+}
+
 const channel = new BroadcastChannel("automix-show");
 /** What the party screen needs, on every engine report so it keeps moving while this window is hidden: how loud each part is right now, the beat, and the titles. */
 function tellScreen() {
@@ -979,7 +1048,7 @@ function tellScreen() {
     STEMS.forEach((k, i) => { levels[k] = Math.max(levels[k], ((Math.max(D.peaks[at + i] || 0, D.peaks[at + i - 4] || 0)) / 255) * s.par[k] * s.par.vol * (k === "bass" ? Math.min(s.par.low, 1) : 1)); });
   }
   const i = djOn() ? stepNow() : -1, next = i >= 0 ? plan.steps[i + 1] : changing ? decks[changing.to].info : null;
-  channel.postMessage({ levels, beat: on === undefined ? null : beatAt(decks[on].info, nowPos(on)) - decks[on].info.phase[0], title: i >= 0 ? plan.steps[i].title : on === undefined ? "" : decks[on].info.title,
+  channel.postMessage({ levels, bands: bands(40), wave: wavePoints(), beat: on === undefined ? null : beatAt(decks[on].info, nowPos(on)) - decks[on].info.phase[0], title: playingNow(), sung: sungNow(), ask: guests.url, wifi: guests.wifi,
     next: next?.title || "", left: next ? (i >= 0 ? clockAt(plan.steps[i].leave) - clockAt(st.beat) : 0) : null });
 }
 $("screen").onclick = () => { did.add("screen"); window.open("/show", "automix-show"); };
@@ -1022,7 +1091,7 @@ addEventListener("keydown", (e) => {
 addEventListener("pointerup", () => setTimeout(() => { if (document.activeElement?.matches("button, input[type=range]")) document.activeElement.blur(); }));
 addEventListener("resize", () => { drawSet(); drawInspect(); });
 
-buildLanes(); buildMixer(); buildDeck(0); buildDeck(1); buildBeats(); drawSet(); poll(); draw();
+buildLanes(); buildMixer(); buildDeck(0); buildDeck(1); buildBeats(); drawSet(); drawWishes(); poll(); tellGuests(); draw();
 const tour = startLessons({ $, el, button, store, toast, send, load, decks, did, louder, djOn, startAuto, picked: () => picked, plan: () => plan, state: () => st, deck: engineDeck, songs: () => songs, undo: () => history.length });
 $("learn").onclick = tour.menu;
 window.__automix = { tour, ctx, get st() { return st; }, get plan() { return plan; }, decks, send, startAuto, mixNow, resumeAuto }; // for checks from the outside

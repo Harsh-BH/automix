@@ -456,21 +456,25 @@ function automation(st, u) {
   const s = (a, b) => clamp((u - a) / Math.max(b - a, 1e-9), 0, 1);
   const up = (a, b) => Math.sin((s(a, b) * Math.PI) / 2), down = (a, b) => Math.cos((s(a, b) * Math.PI) / 2);
   const T = st.take, E = st.leave, P = st.lead ?? 32, B = st.lead ?? 16, v = { ...NEUTRAL, echoBeats: 0.5, boost: 0 };
+  const sing = T + (st.sing_in ?? 0), hush = E + (st.sing_out ?? 0); // singers come in and stop between two lines, not on the bar line
   delete v.mid; delete v.high; delete v.reverb; // the plan has no opinion on these
   if (st.in === "blend") {
     v.low = v.bass = up(T - 0.125, T + 0.125);
-    v.vocals = up(T - 0.5, T);
+    v.vocals = up(sing - 0.25, sing);
     v.drums = 0.8 * up(T - B, T - B / 2) + 0.2 * up(T - 0.125, T);
     v.melody = st.clash ? up(T - 1, T) : 0.7 * up(T - B, T - 4) + 0.3 * up(T - 0.125, T);
   } else if (st.in === "mashup") {
     v.low = v.bass = v.drums = v.melody = up(T - 0.125, T + 0.125);
-    v.vocals = up(T - P, T - P + 0.5);
+    v.vocals = up(sing - P - 0.25, sing - P);
+  } else if (st.in === "build") { // the first words may come in over the last beats of the build-up
+    v.low = v.bass = v.drums = v.melody = up(T - 0.02, T);
+    v.vocals = up(sing - 0.05, sing);
   } else if (st.in === "first") v.vol = up(st.start, st.start + 2);
   if (st.out === "blend" || st.out === "mashup") {
     const n = Math.min(st.tail, st.out === "blend" ? 32 : 16);
     v.low *= down(E - 0.125, E + 0.125);
     v.bass *= down(E - 0.125, E + 0.125);
-    v.vocals *= st.out === "blend" ? down(E - 0.5, E + 1.5) : down(E - P - 0.5, E - P);
+    v.vocals *= st.out === "blend" ? down(hush - 0.25, hush + 0.5) : down(hush - P - 0.25, hush - P + 0.25);
     v.melody *= down(E, E + (st.clash_out ? Math.floor(n / 4) : n));
     v.drums *= down(E + Math.floor(n / 4), E + n);
   } else if (st.out === "build") {

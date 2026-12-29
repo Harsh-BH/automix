@@ -1,6 +1,7 @@
 """The DJ app's back end: hands songs, stems and plans to the window (app/) and renders exports with automix.py.
 
-Started by app/main.js through `automix.py --app FOLDER`. Listens on this computer only.
+Started by app/main.js through `automix.py --app FOLDER`. Listens on this computer only;
+guests.py is the one part phones can reach, and only while the DJ has it open.
 """
 import json
 import os
@@ -15,12 +16,14 @@ from pathlib import Path
 import numpy as np
 
 import automix as am
+import guests
 import ytmusic
+from roman import roman
 
 APP = Path(__file__).parent / "app"
 PAGES = {"/": ("index.html", "text/html"), "/ui.js": ("ui.js", "text/javascript"),
          "/engine.js": ("engine.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
-         "/tour.js": ("tour.js", "text/javascript"), "/show": ("show.html", "text/html"), "/show.js": ("show.js", "text/javascript")}
+         "/tour.js": ("tour.js", "text/javascript"), "/show": ("show.html", "text/html"), "/show.js": ("show.js", "text/javascript"), "/show.css": ("show.css", "text/css")}
 MIXES = Path.home() / "Music" / "Mixes"
 STEM_SCALE = 0.7 * 32767  # room for peaks above full scale; engine.js undoes it
 PEAK_HOP = 256
@@ -92,6 +95,7 @@ def song_info(t):
     hook = np.interp(np.arange(n), np.arange(len(t["hook"])) + am.PHRASE / 2, t["hook"])
     level = lambda x: np.clip(x / (np.percentile(t["rms"], 99) + 1e-9), 0, 1).round(3)
     return {"title": t["title"], "bpm": t["bpm"], "key": t["key"], "duration": t["duration"], "trust": t["trust"],
+            "lines": [[at, words, roman(words)] for at, words in (t.get("famous") or {}).get("lines") or []],  # its lyrics, also in English letters
             "beats": t["beats"].round(5), "phase": np.append(t["phase"], t["phase"][-1]), "slot": [s, e], "gain": am.loudness_gain(t, s, e),
             "rms": level(t["rms"]), "voc": level(t["voc"]), "drum": level(t["drum"]),
             "hook": ((hook - hook.min()) / (np.ptp(hook) + 1e-9)).round(3)}
@@ -147,6 +151,8 @@ def make_plan(lib, want):
     tempo = {ids[t["path"]]: bpm for t, bpm in order}
     if want.get("order") is not None:
         picked = list(dict.fromkeys(i for i in want["order"] if i in ready))
+        if want.get("pinned") is not None:  # only the first ones are fixed; every other song that is ready follows in the usual order
+            picked = list(dict.fromkeys(picked[: max(int(want["pinned"]), 0)] + [ids[t["path"]] for t, _ in order]))
         order = [(ready[i], tempo[i]) for i in picked]
     if not order:
         raise BadRequest("no songs are ready to mix yet")
@@ -210,7 +216,7 @@ def finish_recording(raw):
     return mp3
 
 
-def handler(lib, exporter, adder, port):
+def handler(lib, exporter, adder, party, port):
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class Handler(BaseHTTPRequestHandler):
@@ -265,6 +271,8 @@ def handler(lib, exporter, adder, port):
                 return self.json({"folder": str(lib.folder), "songs": lib.listing(), "export": exporter.state})
             if path == "/adding":
                 return self.json(adder.listing())
+            if path == "/qr.svg" and party.code:
+                return self.send(party.code, "image/svg+xml")
             if path == "/pads":
                 return self.json(pads())
             if m := re.fullmatch(r"/(song|audio|loop|loopinfo)/([0-9a-f]{16})", path):
@@ -289,6 +297,11 @@ def handler(lib, exporter, adder, port):
                     want = json.loads(self.body(1 << 16))
                     return self.json(adder.find(want["q"]) if path == "/find" else adder.add(want["ids"]))
                 except (ValueError, TypeError, KeyError) as e:
+                    raise BadRequest(f"bad request: {e}")
+            if path == "/guests":
+                try:
+                    return self.json(party.tell(json.loads(self.body(1 << 20) or b"{}")))
+                except (ValueError, TypeError, AttributeError) as e:
                     raise BadRequest(f"bad request: {e}")
             if path in ("/plan", "/export"):
                 try:
@@ -319,7 +332,8 @@ def serve(folder):
     srv.daemon_threads = True
     exporter = Exporter()
     adder = ytmusic.Adder(lib.folder, lambda: [(s["path"].stem, s["t"]["duration"] if s["t"] else None) for s in list(lib.songs.values())])
-    srv.RequestHandlerClass = handler(lib, exporter, adder, srv.server_port)
+    party = guests.Guests(lambda: [(i, s["title"]) for i, s in list(lib.songs.items()) if s["state"] == "ready" and not s["why"]])
+    srv.RequestHandlerClass = handler(lib, exporter, adder, party, srv.server_port)
 
     def leave_with_window():  # app/main.js holds our stdin open; when it goes away, however it dies, so do we
         sys.stdin.buffer.read()

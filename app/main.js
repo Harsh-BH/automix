@@ -61,7 +61,7 @@ app.whenReady().then(async () => {
   win.removeMenu(); // its shortcuts (Ctrl+R, Ctrl+W) would stop the music
   // the only second window is the party screen, for a TV or projector
   win.webContents.setWindowOpenHandler(({ url }) => (origin && url === origin + "/show"
-    ? { action: "allow", overrideBrowserWindowOptions: { width: 1280, height: 720, minWidth: 320, minHeight: 200, autoHideMenuBar: true, backgroundColor: "#2a0f26", title: "automix party screen", webPreferences: { preload: undefined, backgroundThrottling: false } } }
+    ? { action: "allow", overrideBrowserWindowOptions: { width: 1280, height: 720, minWidth: 320, minHeight: 200, autoHideMenuBar: true, backgroundColor: "#000000", title: "automix party screen", webPreferences: { preload: undefined, backgroundThrottling: false } } }
     : { action: "deny" }));
   win.on("closed", () => app.quit()); // the party screen does not outlive the decks
   win.webContents.on("will-navigate", (e, url) => { if (!origin || new URL(url).origin !== origin) e.preventDefault(); });
